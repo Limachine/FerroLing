@@ -1,14 +1,13 @@
 """Local, low-resolution desktop sampling for the floating subtitle window."""
-from collections import Counter
 
 from PySide6.QtCore import QPoint, QRect, Qt
-from PySide6.QtGui import QColor, qGray
+from PySide6.QtGui import qGray
 
 
-def analyze(image, area, current, masks, *, search=True):
-    """Return (target, ink) in logical desktop coordinates, including negative origins."""
+def analyze(image, area, current, masks):
+    """Return target in logical desktop coordinates, including negative origins."""
     if image.isNull() or area.isEmpty():
-        return current.topLeft(), None
+        return current.topLeft()
     sx = image.width() / area.width()
     sy = image.height() / area.height()
 
@@ -39,7 +38,7 @@ def analyze(image, area, current, masks, *, search=True):
     best = current
     cost = score(current) if area.contains(current) else float("inf")
     dx, dy = area.width() - current.width(), area.height() - current.height()
-    if search and min(dx, dy) >= 0 and cost > 36:
+    if min(dx, dy) >= 0 and cost > 36:
         for i in range(5):
             for j in range(8):
                 pos = area.topLeft() + QPoint(dx * i // 4, dy * j // 7)
@@ -48,24 +47,14 @@ def analyze(image, area, current, masks, *, search=True):
                 if value + 24 < cost:
                     best, cost = rect, value
 
-    # Match nearby foreground where possible, keeping a readable contrast.
-    background = samples(current)
-    if not background:
-        return best.topLeft(), None
-    base = Counter(background).most_common(1)[0][0]
-    dark = qGray(base) < 128
-    nearby = samples(current.adjusted(-50, -60, 50, 60))
-    ink = Counter(c for c in nearby if abs(qGray(c) - qGray(base)) >= 115
-                  and (qGray(c) > qGray(base)) == dark)
-    color = QColor(ink.most_common(1)[0][0]) if ink else QColor("#c8cdd5" if dark else "#333a43")
-    return best.topLeft(), color
+    return best.topLeft()
 
 
-def sample(screen, rect, masks, *, search=True):
+def sample(screen, rect, masks):
     area = screen.availableGeometry()
     offset = area.topLeft() - screen.geometry().topLeft()
     frame = screen.grabWindow(0, offset.x(), offset.y(), area.width(), area.height())
     if frame.isNull():
-        return rect.topLeft(), None
+        return rect.topLeft()
     image = frame.scaledToWidth(160, Qt.TransformationMode.FastTransformation).toImage()
-    return analyze(image, area, rect, masks, search=search)
+    return analyze(image, area, rect, masks)

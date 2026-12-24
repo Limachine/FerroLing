@@ -9,7 +9,6 @@ from typing import List, Optional, Tuple
 from PySide6.QtCore import QPoint, QRect, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QColor,
-    QBrush,
     QCursor,
     QFont,
     QFontMetrics,
@@ -24,7 +23,6 @@ from PySide6.QtWidgets import QApplication, QWidget
 from PySide6.QtCore import QPropertyAnimation
 
 from .chameleon import sample
-from .pixel_ink import exclude_overlay, texture
 from .config import AppConfig
 
 
@@ -102,82 +100,40 @@ class SubtitleOverlayWindow(QWidget):
         )
         self.setMinimumSize(420, 90)
         self.setMouseTracking(True)
-        self._ink = None
         self._normal_pos = None
         self._candidate = None
         self._masks = []
         self._slide = QPropertyAnimation(self, b"pos", self)
         self._slide.setDuration(240)
-        self._texture = None
-        self._excluded = False
-        self._refresh = QTimer(self)
-        self._refresh.setInterval(100)
-        self._refresh.timeout.connect(self._refresh_ink)
         self._scan = QTimer(self)
         self._scan.setInterval(1200)
         self._scan.timeout.connect(self._adapt)
         self._sync_mode()
 
-    def showEvent(self, event):
-        super().showEvent(event)
-        if self.config.chameleon:
-            self._start_texture()
-
-    def hideEvent(self, event):
-        self._stop_texture()
-        super().hideEvent(event)
-
-    def _start_texture(self):
-        if not self._excluded and self.isVisible():
-            self._excluded = exclude_overlay(self, True)
-            if self._excluded:
-                self._refresh.start()
-
-    def _stop_texture(self):
-        self._refresh.stop()
-        self._texture = None
-        if self._excluded:
-            exclude_overlay(self, False)
-            self._excluded = False
-
-    def _refresh_ink(self):
-        if self.isVisible() and self.config.chameleon:
-            image = texture(self)
-            self._texture = QBrush(image) if image is not None else None
-            self.update()
-
     def _sync_mode(self):
-        if not self.config.auto_place:
-            self._slide.stop()
-            self._candidate = None
-        if self.config.chameleon and not self._scan.isActive():
+        if self.config.chameleon and self._normal_pos is None:
             self._normal_pos = self.pos()
-            self._start_texture()
-            self._scan.start()
             self._auto_adjust_height()
-            QTimer.singleShot(0, self._adapt)
-        elif not self.config.chameleon and self._scan.isActive():
-            self._stop_texture()
+        if self.config.chameleon and self.config.auto_place:
+            if not self._scan.isActive():
+                self._scan.start()
+                QTimer.singleShot(0, self._adapt)
+        else:
             self._scan.stop()
             self._slide.stop()
-            self._ink = self._candidate = None
+            self._candidate = None
+        if not self.config.chameleon and self._normal_pos is not None:
             self.move(self._normal_pos)
             self._normal_pos = None
 
     def _adapt(self):
-        if not self.config.chameleon or not self.isVisible() or not self.screen():
-            return
-        if self._press_pos is not None:
+        if (not self._scan.isActive() or not self.isVisible() or not self.screen()
+                or self.config.locked or self._hovered or self._press_pos is not None):
             self._candidate = None
             return
-        if not self.config.auto_place and self._texture is not None:
-            return
         masks = [r.translated(self.pos()) for r in self._masks]
-        target, ink = sample(self.screen(), self.geometry(), masks, search=self.config.auto_place)
-        if ink != self._ink:
-            self._ink = ink
-            self.update()
-        if not self.config.auto_place or self.config.locked or self._hovered or target == self.pos():
+        target = sample(self.screen(), self.geometry(), masks)
+        if target == self.pos():
             self._candidate = None
         elif target == self._candidate:
             self._slide.setStartValue(self.pos())
@@ -375,15 +331,25 @@ class SubtitleOverlayWindow(QWidget):
         shadow_alpha: int,
         align: Qt.AlignmentFlag = Qt.AlignmentFlag.AlignCenter,
     ) -> None:
-        if self._texture is not None:
+        if self.config.chameleon:
+            # Two neutral hairlines keep the outline visible on light and dark surfaces.
+            fm = painter.fontMetrics()
+            x = rect.x()
+            if align & Qt.AlignmentFlag.AlignHCenter:
+                x += (rect.width() - fm.horizontalAdvance(text)) / 2
+            baseline = rect.y() + (rect.height() - fm.height()) / 2 + fm.ascent()
+            path = QPainterPath()
+            path.addText(x, baseline, painter.font(), text)
             painter.save()
             painter.setOpacity(text_color.alphaF())
-            painter.setBrushOrigin(0, 0)
-            painter.setPen(QPen(self._texture, 1))
-            painter.drawText(rect, align, text)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            for value, offset in ((0, 0.5), (255, -0.5)):
+                pen = QPen(QColor(value, value, value, 128), 0.85)
+                pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+                painter.strokePath(path.translated(offset, offset), pen)
             painter.restore()
             return
-        if self.config.text_shadow_enabled and not (self.config.chameleon and self._ink):
+        if self.config.text_shadow_enabled:
             shadow_color = QColor(0, 0, 0, shadow_alpha)
             painter.setPen(shadow_color)
             for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1), (0, 2), (1, 2)):
@@ -414,15 +380,13 @@ class SubtitleOverlayWindow(QWidget):
         self._word_boxes, y = self._layout_primary_words(self.width(), top_y=28)
 
         normal_color = QColor(self.config.primary_color or "#FFFFFF")
-        if self._ink:
-            normal_color = QColor(self._ink)
         self._masks = [b.rect for b in self._word_boxes]
         normal_color.setAlpha(alpha)
         hover_color = QColor(125, 211, 252, alpha)
 
         for idx, box in enumerate(self._word_boxes):
             is_word_hovered = idx == self._hovered_word_idx
-            if is_word_hovered:
+            if is_word_hovered and not self.config.chameleon:
                 hl = QPainterPath()
                 hl.addRoundedRect(box.rect.adjusted(-4, -1, 4, 2), 5, 5)
                 painter.fillPath(hl, QColor(59, 130, 246, min(150, alpha)))
@@ -444,8 +408,6 @@ class SubtitleOverlayWindow(QWidget):
             sec_fm = QFontMetrics(s_font)
             sec_h = sec_fm.height() + max(0, self.config.line_spacing)
             sec_color = QColor(self.config.secondary_color or "#FFE082")
-            if self._ink:
-                sec_color = QColor(self._ink)
             sec_color.setAlpha(alpha)
             y += max(0, self.config.bilingual_gap)
             for line in sec_lines:

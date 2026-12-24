@@ -21,9 +21,5 @@ if not exist ".venv\Scripts\python.exe" (
     )
 )
 
-".venv\Scripts\python.exe" -c "import numpy" 2>nul
-if errorlevel 1 (
-    ".venv\Scripts\python.exe" -m pip install -r requirements.txt || exit /b 1
-)
 set PYTHONPATH=%CD%\src
 start "" ".venv\Scripts\pythonw.exe" -m yt_float_sub.main
