@@ -534,6 +534,13 @@ class ControlPanelWindow(QMainWindow):
         btn_refresh.setStyleSheet("padding: 4px 10px; font-size: 12px;")
         btn_refresh.clicked.connect(self.refresh_connection_requested.emit)
         top_layout.addWidget(btn_refresh)
+        self.btn_chameleon = QPushButton("变色龙")
+        self.btn_chameleon.setCheckable(True)
+        self.btn_chameleon.setToolTip(self.settings_view.chk_chameleon.toolTip())
+        self.btn_chameleon.setStyleSheet("QPushButton:checked {background:#176951;color:white;}")
+        self.btn_chameleon.toggled.connect(self.settings_view.chk_chameleon.setChecked)
+        self.settings_view.chk_chameleon.toggled.connect(self.btn_chameleon.setChecked)
+        top_layout.addWidget(self.btn_chameleon)
 
         self.btn_toggle_overlay = QPushButton("隐藏字幕")
         self.btn_toggle_overlay.setObjectName("primaryBtn")
@@ -654,6 +661,7 @@ class ControlPanelWindow(QMainWindow):
     def sync_from_config(self, config: AppConfig) -> None:
         self.config = config
         self.settings_view.sync_from_config(config)
+        self.btn_chameleon.setChecked(config.chameleon)
         self.update_offset_display(config.offset_ms)
         self.apply_focus_styles()
 

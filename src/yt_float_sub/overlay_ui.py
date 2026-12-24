@@ -20,6 +20,9 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QApplication, QWidget
 
+from PySide6.QtCore import QPropertyAnimation
+
+from .chameleon import sample
 from .config import AppConfig
 
 
@@ -97,6 +100,50 @@ class SubtitleOverlayWindow(QWidget):
         )
         self.setMinimumSize(420, 90)
         self.setMouseTracking(True)
+        self._ink = None
+        self._normal_pos = None
+        self._candidate = None
+        self._masks = []
+        self._slide = QPropertyAnimation(self, b"pos", self)
+        self._slide.setDuration(240)
+        self._scan = QTimer(self)
+        self._scan.setInterval(1200)
+        self._scan.timeout.connect(self._adapt)
+        self._sync_mode()
+
+    def _sync_mode(self):
+        if self.config.chameleon and not self._scan.isActive():
+            self._normal_pos = self.pos()
+            self._scan.start()
+            self._auto_adjust_height()
+            QTimer.singleShot(0, self._adapt)
+        elif not self.config.chameleon and self._scan.isActive():
+            self._scan.stop()
+            self._slide.stop()
+            self._ink = self._candidate = None
+            self.move(self._normal_pos)
+            self._normal_pos = None
+
+    def _adapt(self):
+        if not self.config.chameleon or not self.isVisible() or not self.screen():
+            return
+        if self._press_pos is not None:
+            self._candidate = None
+            return
+        masks = [r.translated(self.pos()) for r in self._masks]
+        target, ink = sample(self.screen(), self.geometry(), masks)
+        if ink != self._ink:
+            self._ink = ink
+            self.update()
+        if self.config.locked or self._hovered or target == self.pos():
+            self._candidate = None
+        elif target == self._candidate:
+            self._slide.setStartValue(self.pos())
+            self._slide.setEndValue(target)
+            self._slide.start()
+            self._candidate = None
+        else:
+            self._candidate = target
 
     def _init_window_flags(self) -> None:
         flags = Qt.WindowType.FramelessWindowHint | Qt.WindowType.Tool
@@ -119,6 +166,7 @@ class SubtitleOverlayWindow(QWidget):
 
     def apply_appearance(self) -> None:
         """Re-render overlay immediately after any style config change."""
+        self._sync_mode()
         self._auto_adjust_height()
         self.update()
         self._save_timer.start()
@@ -148,6 +196,9 @@ class SubtitleOverlayWindow(QWidget):
     def apply_always_on_top(self, enabled: bool) -> None:
         self.config.always_on_top = enabled
         was_visible = self.isVisible()
+        if self.config.chameleon:
+            self.config.save()
+            return
         geom = self.geometry()
         self._init_window_flags()
         self.setGeometry(geom)
@@ -180,11 +231,19 @@ class SubtitleOverlayWindow(QWidget):
     # --- Layout & Painting ---
 
     def _primary_font(self) -> QFont:
+        if self.config.chameleon:
+            return self._adaptive_font(self.config.primary_font_size)
         f = QFont(self.config.font_family or "Microsoft YaHei UI", self.config.primary_font_size)
         f.setBold(True)
         return f
 
+    def _adaptive_font(self, size):
+        family = "Consolas" if self.config.chameleon_style else self.config.font_family
+        return QFont(family or "Microsoft YaHei UI", max(10, round(size * 0.65)))
+
     def _secondary_font(self) -> QFont:
+        if self.config.chameleon:
+            return self._adaptive_font(self.config.secondary_font_size)
         return QFont(self.config.font_family or "Microsoft YaHei UI", self.config.secondary_font_size)
 
     def _layout_primary_words(self, width: int, top_y: int) -> Tuple[List[_WordBox], int]:
@@ -197,6 +256,8 @@ class SubtitleOverlayWindow(QWidget):
         line_h = fm.height() + max(0, self.config.line_spacing)
         max_line_w = max(200, width - 40)
 
+        if self.config.chameleon:
+            text = {2: "// ", 3: "[log] "}.get(self.config.chameleon_style, "") + text
         tokens = text.split()
         lines: List[List[Tuple[str, int]]] = []
         current_line: List[Tuple[str, int]] = []
@@ -219,7 +280,7 @@ class SubtitleOverlayWindow(QWidget):
         y = top_y
         for line in lines:
             total_w = sum(w for _, w in line) + space_w * max(0, len(line) - 1)
-            x = (width - total_w) // 2
+            x = 16 if self.config.chameleon else (width - total_w) // 2
             for tok, tw in line:
                 rect = QRect(x, y, tw, fm.height())
                 copy_word = _clean_word_for_copy(tok) or tok
@@ -272,7 +333,7 @@ class SubtitleOverlayWindow(QWidget):
         shadow_alpha: int,
         align: Qt.AlignmentFlag = Qt.AlignmentFlag.AlignCenter,
     ) -> None:
-        if self.config.text_shadow_enabled:
+        if self.config.text_shadow_enabled and not (self.config.chameleon and self._ink):
             shadow_color = QColor(0, 0, 0, shadow_alpha)
             painter.setPen(shadow_color)
             for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1), (0, 2), (1, 2)):
@@ -290,6 +351,8 @@ class SubtitleOverlayWindow(QWidget):
 
         # Keep invisible alpha=1 hit-test layer only; draw visible box only if user sets bg_opacity > 0
         configured_bg_alpha = int(max(0.0, min(0.95, self.config.bg_opacity)) * 255)
+        if self.config.chameleon:
+            configured_bg_alpha = 0
         painter.fillPath(bg_path, QColor(15, 19, 28, max(1, configured_bg_alpha)))
 
         alpha = int(max(0.2, min(1.0, self.config.text_opacity)) * 255)
@@ -301,6 +364,9 @@ class SubtitleOverlayWindow(QWidget):
         self._word_boxes, y = self._layout_primary_words(self.width(), top_y=28)
 
         normal_color = QColor(self.config.primary_color or "#FFFFFF")
+        if self._ink:
+            normal_color = QColor(self._ink)
+        self._masks = [b.rect for b in self._word_boxes]
         normal_color.setAlpha(alpha)
         hover_color = QColor(125, 211, 252, alpha)
 
@@ -328,10 +394,15 @@ class SubtitleOverlayWindow(QWidget):
             sec_fm = QFontMetrics(s_font)
             sec_h = sec_fm.height() + max(0, self.config.line_spacing)
             sec_color = QColor(self.config.secondary_color or "#FFE082")
+            if self._ink:
+                sec_color = QColor(self._ink)
             sec_color.setAlpha(alpha)
             y += max(0, self.config.bilingual_gap)
             for line in sec_lines:
                 line_rect = QRect(16, y, self.width() - 32, sec_fm.height())
+                if self.config.chameleon:
+                    line_rect.setWidth(sec_fm.horizontalAdvance(line) + 2)
+                    self._masks.append(line_rect)
                 self._draw_outlined_text(
                     painter, line_rect, line, sec_color, shadow_alpha
                 )
