@@ -5,7 +5,7 @@ from PySide6.QtCore import QPoint, QRect, Qt
 from PySide6.QtGui import QColor, qGray
 
 
-def analyze(image, area, current, masks):
+def analyze(image, area, current, masks, *, search=True):
     """Return (target, ink) in logical desktop coordinates, including negative origins."""
     if image.isNull() or area.isEmpty():
         return current.topLeft(), None
@@ -39,7 +39,7 @@ def analyze(image, area, current, masks):
     best = current
     cost = score(current) if area.contains(current) else float("inf")
     dx, dy = area.width() - current.width(), area.height() - current.height()
-    if min(dx, dy) >= 0 and cost > 36:
+    if search and min(dx, dy) >= 0 and cost > 36:
         for i in range(5):
             for j in range(8):
                 pos = area.topLeft() + QPoint(dx * i // 4, dy * j // 7)
@@ -61,11 +61,11 @@ def analyze(image, area, current, masks):
     return best.topLeft(), color
 
 
-def sample(screen, rect, masks):
+def sample(screen, rect, masks, *, search=True):
     area = screen.availableGeometry()
     offset = area.topLeft() - screen.geometry().topLeft()
     frame = screen.grabWindow(0, offset.x(), offset.y(), area.width(), area.height())
     if frame.isNull():
         return rect.topLeft(), None
     image = frame.scaledToWidth(160, Qt.TransformationMode.FastTransformation).toImage()
-    return analyze(image, area, rect, masks)
+    return analyze(image, area, rect, masks, search=search)

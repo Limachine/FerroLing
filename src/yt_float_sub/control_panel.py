@@ -541,6 +541,13 @@ class ControlPanelWindow(QMainWindow):
         self.btn_chameleon.toggled.connect(self.settings_view.chk_chameleon.setChecked)
         self.settings_view.chk_chameleon.toggled.connect(self.btn_chameleon.setChecked)
         top_layout.addWidget(self.btn_chameleon)
+        self.btn_auto_place = QPushButton("自动找空白")
+        self.btn_auto_place.setCheckable(True)
+        self.btn_auto_place.setStyleSheet(self.btn_chameleon.styleSheet())
+        self.btn_auto_place.setToolTip("变色龙模式下自动移到空白区域。关闭后仍可手动拖动。")
+        self.btn_chameleon.toggled.connect(self.btn_auto_place.setEnabled)
+        self.btn_auto_place.clicked.connect(self._toggle_auto_place)
+        top_layout.addWidget(self.btn_auto_place)
 
         self.btn_toggle_overlay = QPushButton("隐藏字幕")
         self.btn_toggle_overlay.setObjectName("primaryBtn")
@@ -658,10 +665,16 @@ class ControlPanelWindow(QMainWindow):
 
     # --- Public updates ---
 
+    def _toggle_auto_place(self):
+        self.config.auto_place = self.btn_auto_place.isChecked()
+        self.settings_view.appearance_changed.emit()
+
     def sync_from_config(self, config: AppConfig) -> None:
         self.config = config
         self.settings_view.sync_from_config(config)
         self.btn_chameleon.setChecked(config.chameleon)
+        self.btn_auto_place.setEnabled(config.chameleon)
+        self.btn_auto_place.setChecked(config.auto_place)
         self.update_offset_display(config.offset_ms)
         self.apply_focus_styles()
 

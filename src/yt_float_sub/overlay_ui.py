@@ -147,6 +147,9 @@ class SubtitleOverlayWindow(QWidget):
             self.update()
 
     def _sync_mode(self):
+        if not self.config.auto_place:
+            self._slide.stop()
+            self._candidate = None
         if self.config.chameleon and not self._scan.isActive():
             self._normal_pos = self.pos()
             self._start_texture()
@@ -167,12 +170,14 @@ class SubtitleOverlayWindow(QWidget):
         if self._press_pos is not None:
             self._candidate = None
             return
+        if not self.config.auto_place and self._texture is not None:
+            return
         masks = [r.translated(self.pos()) for r in self._masks]
-        target, ink = sample(self.screen(), self.geometry(), masks)
+        target, ink = sample(self.screen(), self.geometry(), masks, search=self.config.auto_place)
         if ink != self._ink:
             self._ink = ink
             self.update()
-        if self.config.locked or self._hovered or target == self.pos():
+        if not self.config.auto_place or self.config.locked or self._hovered or target == self.pos():
             self._candidate = None
         elif target == self._candidate:
             self._slide.setStartValue(self.pos())

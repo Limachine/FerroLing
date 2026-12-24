@@ -67,6 +67,7 @@ class AppConfig:
     line_spacing: int = 6
     bilingual_gap: int = 8
     chameleon: bool = False
+    auto_place: bool = False
     chameleon_style: int = 0
     text_shadow_enabled: bool = True
     text_opacity: float = 0.95  # 0.2 ~ 1.0
