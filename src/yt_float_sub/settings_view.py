@@ -232,7 +232,7 @@ class SettingsView(QWidget):
         layout.addLayout(shadow_row)
         row = QHBoxLayout()
         self.chk_chameleon = QCheckBox("变色龙模式")
-        self.chk_chameleon.setToolTip("定期在本机采样屏幕，自动配色和避让内容。锁定位置可停止移动。")
+        self.chk_chameleon.setToolTip("逐像素匹配背景，锁定位置可停止移动。开启时截图或录屏可能不显示悬浮字幕。")
         self.chameleon_style = QComboBox()
         self.chameleon_style.addItems(["常规字体", "等宽字体", "等宽 · //", "等宽 · [log]"])
         self.chk_chameleon.toggled.connect(self._update_chameleon)

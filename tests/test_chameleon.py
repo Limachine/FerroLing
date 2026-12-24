@@ -79,3 +79,31 @@ class ChameleonTests(unittest.TestCase):
         self.assertFalse(overlay._scan.isActive())
         overlay.close()
         panel.hide()
+
+    def test_one_glyph_preserves_both_backgrounds(self):
+        import numpy as np
+        from PySide6.QtGui import QBrush, QPainter
+        from yt_float_sub.pixel_ink import tint
+
+        pixels = np.zeros((100, 100, 4), dtype=np.uint8)
+        pixels[:, :50, :3] = [80, 40, 10]
+        pixels[:, 50:, :3] = [160, 190, 240]
+        ink = tint(pixels)
+        self.assertGreater(int(ink[0, 0, 1]), 90)
+        self.assertLess(int(ink[0, 99, 1]), 145)
+        overlay = SubtitleOverlayWindow(AppConfig(chameleon=True))
+        overlay._texture = QBrush(QImage(ink.data, 100, 100, 400, QImage.Format_RGB32))
+        canvas = QImage(100, 100, QImage.Format_ARGB32)
+        canvas.fill(0)
+        painter = QPainter(canvas)
+        font = painter.font()
+        font.setPixelSize(64)
+        painter.setFont(font)
+        overlay._draw_outlined_text(painter, canvas.rect(), "M", QColor("white"), 0)
+        painter.end()
+        result = np.frombuffer(canvas.constBits(), np.uint8).reshape(100, 100, 4)
+        mask = result[:, :, 3] == 255
+        self.assertTrue(mask[:, :50].any() and mask[:, 50:].any())
+        self.assertTrue(np.array_equal(result[mask], ink[mask]))
+        self.assertEqual(canvas.pixelColor(0, 0).alpha(), 0)
+        overlay._scan.stop()

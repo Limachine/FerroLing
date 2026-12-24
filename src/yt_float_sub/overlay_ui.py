@@ -9,6 +9,7 @@ from typing import List, Optional, Tuple
 from PySide6.QtCore import QPoint, QRect, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QColor,
+    QBrush,
     QCursor,
     QFont,
     QFontMetrics,
@@ -23,6 +24,7 @@ from PySide6.QtWidgets import QApplication, QWidget
 from PySide6.QtCore import QPropertyAnimation
 
 from .chameleon import sample
+from .pixel_ink import exclude_overlay, texture
 from .config import AppConfig
 
 
@@ -106,18 +108,53 @@ class SubtitleOverlayWindow(QWidget):
         self._masks = []
         self._slide = QPropertyAnimation(self, b"pos", self)
         self._slide.setDuration(240)
+        self._texture = None
+        self._excluded = False
+        self._refresh = QTimer(self)
+        self._refresh.setInterval(100)
+        self._refresh.timeout.connect(self._refresh_ink)
         self._scan = QTimer(self)
         self._scan.setInterval(1200)
         self._scan.timeout.connect(self._adapt)
         self._sync_mode()
 
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self.config.chameleon:
+            self._start_texture()
+
+    def hideEvent(self, event):
+        self._stop_texture()
+        super().hideEvent(event)
+
+    def _start_texture(self):
+        if not self._excluded and self.isVisible():
+            self._excluded = exclude_overlay(self, True)
+            if self._excluded:
+                self._refresh.start()
+
+    def _stop_texture(self):
+        self._refresh.stop()
+        self._texture = None
+        if self._excluded:
+            exclude_overlay(self, False)
+            self._excluded = False
+
+    def _refresh_ink(self):
+        if self.isVisible() and self.config.chameleon:
+            image = texture(self)
+            self._texture = QBrush(image) if image is not None else None
+            self.update()
+
     def _sync_mode(self):
         if self.config.chameleon and not self._scan.isActive():
             self._normal_pos = self.pos()
+            self._start_texture()
             self._scan.start()
             self._auto_adjust_height()
             QTimer.singleShot(0, self._adapt)
         elif not self.config.chameleon and self._scan.isActive():
+            self._stop_texture()
             self._scan.stop()
             self._slide.stop()
             self._ink = self._candidate = None
@@ -333,6 +370,14 @@ class SubtitleOverlayWindow(QWidget):
         shadow_alpha: int,
         align: Qt.AlignmentFlag = Qt.AlignmentFlag.AlignCenter,
     ) -> None:
+        if self._texture is not None:
+            painter.save()
+            painter.setOpacity(text_color.alphaF())
+            painter.setBrushOrigin(0, 0)
+            painter.setPen(QPen(self._texture, 1))
+            painter.drawText(rect, align, text)
+            painter.restore()
+            return
         if self.config.text_shadow_enabled and not (self.config.chameleon and self._ink):
             shadow_color = QColor(0, 0, 0, shadow_alpha)
             painter.setPen(shadow_color)
